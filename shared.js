@@ -65,7 +65,11 @@
     return window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
   }
   /* ข้อความผิดพลาดจากฟังก์ชันใน DB (errcode P0001) เป็นภาษาไทยอยู่แล้ว แสดงได้เลย */
-  function errText(e) { return e && e.code === "P0001" && e.message ? e.message : "ระบบขัดข้อง กรุณาลองอีกครั้ง"; }
+  function errText(e) {
+    if (e && e.code === "P0001" && e.message) return e.message;
+    if (window.console) console.error("[nohow]", e);
+    return "ระบบขัดข้อง กรุณาลองอีกครั้ง" + (e && (e.code || e.message) ? " (" + (e.code || e.message) + ")" : "");
+  }
 
   window.NH = { config: C, tables: T, bkkNow: bkkNow, iso: iso, label: label, bookableDays: bookableDays, expired: expired, drawMap: drawMap, client: client, errText: errText };
 })();
