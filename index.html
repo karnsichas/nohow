@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จองโต๊ะ – nohow</title>
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500&family=Sarabun:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero"><div class="wrap">
+<h1><img src="assets/logo.png" alt="nohow Coffee and Beer" width="215" height="92"></h1>
+<p>Coffee and Beer เปิดทุกวัน 10:30–21:00 น. เลือกวันและโต๊ะที่ชอบจากผังร้าน เราเก็บโต๊ะไว้ให้ถึง 20:00 น.</p>
+</div></header>
+<main><div class="wrap">
+<div class="banner" id="setup" hidden><strong>ยังไม่ได้ตั้งค่าระบบ</strong><br>เปิดไฟล์ config.js แล้วใส่ SUPABASE_URL และ SUPABASE_ANON_KEY ตามขั้นตอนใน README.md</div>
+<div class="banner" id="offline" hidden>เชื่อมต่อระบบไม่ได้ในขณะนี้ สถานะโต๊ะอาจไม่เป็นปัจจุบัน กำลังลองใหม่อัตโนมัติ</div>
+<section class="card" id="form">
+<h2>1. เลือกวัน</h2><div class="days" id="days" role="group" aria-label="วันที่"></div>
+<p class="note">โต๊ะที่จองไว้จะเก็บให้ถึง 20:00 น. ของวันนั้น หลังจากนั้นร้านปล่อยโต๊ะให้ลูกค้าหน้าร้าน</p>
+<h2 style="margin-top:20px">2. จำนวนที่นั่ง</h2>
+<div class="row"><button class="step" id="minus" aria-label="ลดจำนวน">−</button><input id="n" type="number" min="1" max="999" inputmode="numeric" value="2" aria-label="จำนวนคน"><button class="step" id="plus" aria-label="เพิ่มจำนวน">+</button><span class="mute">คน</span></div>
+<h2 style="margin-top:20px">3. เลือกโต๊ะจากผังร้าน</h2>
+<svg class="map" id="map" viewBox="400 10 1760 1550" role="group" aria-label="ผังโต๊ะในร้าน"></svg>
+<ul class="legend"><li><i></i>ว่าง</li><li><i class="o"></i>ที่คุณเลือก</li><li><i class="b"></i>มีคนจองแล้ว</li></ul>
+<p class="pick" id="pick" aria-live="polite"></p>
+<h2 style="margin-top:20px">4. ข้อมูลผู้จอง</h2>
+<label for="name">ชื่อ</label><input id="name" autocomplete="name" maxlength="80">
+<label for="tel">เบอร์โทร</label><input id="tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="0812345678">
+<label for="note">หมายเหตุ (ถ้ามี)</label><textarea id="note" rows="2" maxlength="300" placeholder="เช่น ขอเก้าอี้เด็ก หรือจัดวันเกิด"></textarea>
+<p class="err" id="err" role="alert"></p>
+<button class="go" id="go">ยืนยันการจอง</button>
+</section>
+<section class="card ok" id="done" hidden>
+<h2>จองสำเร็จ</h2><p id="sum"></p><div class="code" id="code"></div>
+<p class="mute">แสดงรหัสนี้ที่หน้าร้าน โต๊ะจะเก็บไว้ให้ถึง 20:00 น. หลังจากนั้นร้านจะปล่อยโต๊ะให้ลูกค้าท่านอื่น</p>
+<a class="go line" id="line" href="#" target="_blank" rel="noopener" hidden>ส่งการจองให้ร้านทาง LINE</a>
+<button class="go" id="again">จองเพิ่ม</button>
+</section>
+<section class="card" id="mine" hidden><h2>การจองของฉัน</h2><div id="list"></div></section>
+</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var NH = window.NH, $ = function (i) { return document.getElementById(i); };
+  var sb = NH.client();
+  if (!sb) { $("setup").hidden = false; $("form").hidden = true; return; }
+
+  var days = [], sel = { d: null, t: null, n: 2 }, held = {}, mine = [];
+  try { mine = JSON.parse(localStorage.getItem("nh_mine") || "[]") || []; } catch (e) {}
+  function save() { try { localStorage.setItem("nh_mine", JSON.stringify(mine)); } catch (e) {} }
+  function prune() { var n = mine.length; mine = mine.filter(function (b) { return !NH.expired(b.d); }); if (n !== mine.length) save(); }
+
+  function drawDays() {
+    var box = $("days"); box.innerHTML = "";
+    days.forEach(function (k) {
+      var p = NH.label(k).split(" "), b = document.createElement("button");
+      b.className = "chip"; b.setAttribute("aria-pressed", k === sel.d);
+      var s = document.createElement("small"); s.textContent = p[0]; b.appendChild(s);
+      b.appendChild(document.createTextNode(p[1] + " " + p[2]));
+      b.onclick = function () { sel.d = k; sel.t = null; held = {}; drawDays(); draw(); loadHolds(); };
+      box.appendChild(b);
+    });
+  }
+  function draw() {
+    if (sel.t && held[sel.t]) sel.t = null;
+    NH.drawMap($("map"), { busy: function (id) { return held[id]; }, selected: sel.t, onPick: function (id) { sel.t = id; draw(); } });
+    $("pick").textContent = sel.t ? "โต๊ะที่เลือก: " + sel.t : "แตะโต๊ะที่ว่างในผังเพื่อเลือก";
+  }
+  async function loadHolds() {
+    var d = sel.d, r = await sb.from("holds").select("table_id").eq("booking_date", d);
+    if (d !== sel.d) return;
+    $("offline").hidden = !r.error;
+    if (r.error) return;
+    held = {}; r.data.forEach(function (x) { held[x.table_id] = true; });
+    draw();
+  }
+  function drawList() {
+    prune();
+    var l = $("list"); l.innerHTML = ""; $("mine").hidden = !mine.length;
+    mine.forEach(function (b) {
+      var r = document.createElement("div"); r.className = "bk";
+      var s = document.createElement("span"); s.textContent = NH.label(b.d) + " · โต๊ะ " + b.tb + " · " + b.n + " คน · " + b.code;
+      var x = document.createElement("button"); x.textContent = "ยกเลิก";
+      x.onclick = async function () {
+        if (!confirm("ยกเลิกการจองโต๊ะ " + b.tb + " ?")) return;
+        var r2 = await sb.rpc("cancel_booking", { p_code: b.code, p_phone: b.tel });
+        if (r2.error) { alert(NH.errText(r2.error)); return; }
+        mine = mine.filter(function (m) { return m.code !== b.code; }); save(); drawList(); loadHolds();
+      };
+      r.appendChild(s); r.appendChild(x); l.appendChild(r);
+    });
+  }
+  function setN(v) { v = parseInt(v, 10); sel.n = v > 0 ? Math.min(v, 999) : 1; }
+  $("minus").onclick = function () { setN(sel.n - 1); $("n").value = sel.n; };
+  $("plus").onclick = function () { setN(sel.n + 1); $("n").value = sel.n; };
+  $("n").oninput = function () { setN(this.value); };
+
+  $("go").onclick = async function () {
+    var btn = this, name = $("name").value.trim(), tel = $("tel").value.replace(/[\s-]/g, ""), note = $("note").value.trim();
+    var m = !sel.t ? "กรุณาเลือกโต๊ะจากผังร้าน" : !name ? "กรุณากรอกชื่อ" : !/^0\d{8,9}$/.test(tel) ? "เบอร์โทรไม่ถูกต้อง ต้องขึ้นต้นด้วย 0 และมี 9–10 หลัก" : "";
+    $("err").textContent = m; if (m) return;
+    btn.disabled = true;
+    var r = await sb.rpc("book_table", { p_date: sel.d, p_table: sel.t, p_party: sel.n, p_name: name, p_phone: tel, p_note: note || null });
+    btn.disabled = false;
+    if (r.error) { $("err").textContent = NH.errText(r.error); await loadHolds(); init(false); return; }
+    var code = r.data, b = { code: code, d: sel.d, tb: sel.t, n: sel.n, tel: tel };
+    mine.push(b); save();
+    $("sum").textContent = "คุณ" + name + " · " + NH.label(b.d) + " · โต๊ะ " + b.tb + " · " + b.n + " คน";
+    $("code").textContent = code;
+    var oa = NH.config.LINE_OA;
+    if (oa) {
+      var msg = "จองโต๊ะ nohow\nรหัสจอง: " + code + "\nชื่อ: " + name + "\nเบอร์โทร: " + tel + "\nวันที่: " + NH.label(b.d) + "\nโต๊ะ: " + b.tb + "\nจำนวน: " + b.n + " คน\nเก็บโต๊ะถึง 20:00 น." + (note ? "\nหมายเหตุ: " + note : "");
+      $("line").href = "https://line.me/R/oaMessage/" + oa + "/?" + encodeURIComponent(msg); $("line").hidden = false;
+    }
+    $("form").hidden = true; $("done").hidden = false; drawList(); window.scrollTo(0, 0);
+  };
+  $("again").onclick = function () { sel.t = null; $("note").value = ""; $("done").hidden = true; $("form").hidden = false; loadHolds(); draw(); };
+
+  function init(first) {
+    days = NH.bookableDays();
+    if (!sel.d || days.indexOf(sel.d) < 0) { sel.d = days[0]; sel.t = null; held = {}; }
+    drawDays(); draw(); drawList();
+    if (first) loadHolds();
+  }
+  init(true);
+  /* อัปเดตเรียลไทม์: มีใครจอง/ปล่อยโต๊ะ ผังเปลี่ยนทันที (สำรองด้วยการดึงใหม่ทุก 30 วินาที) */
+  sb.channel("holds-live").on("postgres_changes", { event: "*", schema: "public", table: "holds" }, function () { loadHolds(); }).subscribe();
+  setInterval(function () { init(false); loadHolds(); }, 30000);
+})();
+</script>
+</body>
+</html>

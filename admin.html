@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>จัดการโต๊ะ – nohow</title>
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500&family=Sarabun:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero slim"><div class="wrap">
+<img src="assets/logo.png" alt="nohow Coffee and Beer" width="172" height="74" style="width:172px">
+<p>หน้าสำหรับพนักงาน ดูและจัดการโต๊ะ</p>
+</div></header>
+<main><div class="wrap">
+<div class="banner" id="setup" hidden><strong>ยังไม่ได้ตั้งค่าระบบ</strong><br>เปิดไฟล์ config.js แล้วใส่ SUPABASE_URL และ SUPABASE_ANON_KEY</div>
+
+<section class="card" id="login" hidden>
+<h2>เข้าสู่ระบบพนักงาน</h2>
+<label for="em">อีเมล</label><input id="em" type="email" autocomplete="username">
+<label for="pw">รหัสผ่าน</label><input id="pw" type="password" autocomplete="current-password">
+<p class="err" id="lerr" role="alert"></p>
+<button class="go" id="signin">เข้าสู่ระบบ</button>
+</section>
+
+<div id="app" hidden>
+<section class="card">
+<div class="row" style="justify-content:space-between">
+<div><label for="dt" style="margin:0">วันที่</label><input id="dt" type="date" style="width:auto"></div>
+<button class="go ghost" id="out" style="width:auto;margin:0;padding:8px 16px">ออกจากระบบ</button>
+</div>
+<p class="note" id="stat" aria-live="polite"></p>
+<svg class="map" id="map" viewBox="400 10 1760 1550" role="group" aria-label="ผังโต๊ะในร้าน" style="margin-top:12px"></svg>
+<ul class="legend"><li><i></i>ว่าง (แตะเพื่อจองให้ลูกค้า)</li><li><i class="b"></i>มีคนจอง (แตะดูรายละเอียด)</li><li><i class="o"></i>ที่เลือก</li></ul>
+</section>
+
+<section class="card" id="panel" hidden></section>
+
+<section class="card">
+<h2>รายการจองวันนี้</h2>
+<div class="scroll"><table class="list"><thead><tr><th>โต๊ะ</th><th>ชื่อ</th><th>โทร</th><th>คน</th><th>หมายเหตุ</th><th>รหัส</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="note" id="empty" hidden>ยังไม่มีการจองในวันนี้</p>
+</section>
+</div>
+</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var NH = window.NH, $ = function (i) { return document.getElementById(i); };
+  var sb = NH.client();
+  if (!sb) { $("setup").hidden = false; return; }
+
+  var day = NH.iso(NH.bkkNow()), byTable = {}, list = [], sel = null, chan = null;
+  $("dt").value = day;
+
+  function cell(tr, text, href) {
+    var td = document.createElement("td");
+    if (href) { var a = document.createElement("a"); a.href = href; a.textContent = text; td.appendChild(a); } else td.textContent = text;
+    tr.appendChild(td);
+  }
+  function draw() {
+    NH.drawMap($("map"), { busy: function (id) { return byTable[id]; }, selected: sel, pickBusy: true, onPick: function (id, busy) { sel = id; draw(); panel(id, busy); } });
+    $("stat").textContent = NH.label(day) + " · จองแล้ว " + list.length + " โต๊ะ";
+    var tb = $("rows"); tb.innerHTML = "";
+    list.slice().sort(function (a, b) { return +a.table_id - +b.table_id; }).forEach(function (b) {
+      var tr = document.createElement("tr");
+      cell(tr, b.table_id); cell(tr, b.name); cell(tr, b.phone, "tel:" + b.phone); cell(tr, "" + b.party_size); cell(tr, b.note || ""); cell(tr, b.code);
+      tb.appendChild(tr);
+    });
+    $("empty").hidden = list.length > 0;
+  }
+  async function load() {
+    var r = await sb.from("bookings").select("*").eq("booking_date", day).eq("status", "active");
+    if (r.error) { $("stat").textContent = "โหลดข้อมูลไม่สำเร็จ: " + r.error.message; return; }
+    list = r.data; byTable = {}; list.forEach(function (b) { byTable[b.table_id] = b; });
+    if (sel && !byTable[sel] && !$("panel").querySelector("form")) { $("panel").hidden = true; sel = null; }
+    draw();
+  }
+  function h(tag, text, cls) { var e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+
+  function panel(id, busy) {
+    var p = $("panel"); p.innerHTML = ""; p.hidden = false;
+    if (busy) {
+      var b = byTable[id];
+      p.appendChild(h("h2", "โต๊ะ " + id));
+      var dl = h("dl", "", "det");
+      [["ชื่อ", b.name], ["โทร", b.phone], ["จำนวน", b.party_size + " คน"], ["หมายเหตุ", b.note || "-"], ["รหัส", b.code]].forEach(function (x) { dl.appendChild(h("dt", x[0])); dl.appendChild(h("dd", x[1])); });
+      p.appendChild(dl);
+      var box = h("div", "", "btns");
+      [["ลูกค้ามาแล้ว / เสร็จสิ้น", "done"], ["ปล่อยโต๊ะ (ยกเลิกจอง)", "cancelled"]].forEach(function (x, i) {
+        var bt = h("button", x[0], "go" + (i ? " ghost" : "")); bt.type = "button";
+        bt.onclick = async function () {
+          if (x[1] === "cancelled" && !confirm("ปล่อยโต๊ะ " + id + " ?")) return;
+          bt.disabled = true;
+          var r = await sb.rpc("staff_release", { p_booking: b.id, p_status: x[1] });
+          if (r.error) { alert(NH.errText(r.error)); bt.disabled = false; return; }
+          p.hidden = true; sel = null; load();
+        };
+        box.appendChild(bt);
+      });
+      p.appendChild(box);
+    } else {
+      p.appendChild(h("h2", "จองโต๊ะ " + id + " ให้ลูกค้า"));
+      var f = document.createElement("form");
+      f.innerHTML = '<label>ชื่อ<input name="name" required maxlength="80"></label><label>เบอร์โทร<input name="tel" type="tel" inputmode="tel" required placeholder="0812345678"></label><label>จำนวนคน<input name="n" type="number" min="1" max="999" value="2" required></label><label>หมายเหตุ<input name="note" maxlength="300"></label><p class="err" role="alert"></p><button class="go" type="submit">บันทึกการจอง</button>';
+      f.onsubmit = async function (e) {
+        e.preventDefault();
+        var fd = new FormData(f), err = f.querySelector(".err"), tel = fd.get("tel").replace(/[\s-]/g, "");
+        if (!/^0\d{8,9}$/.test(tel)) { err.textContent = "เบอร์โทรไม่ถูกต้อง"; return; }
+        var r = await sb.rpc("book_table", { p_date: day, p_table: id, p_party: +fd.get("n"), p_name: fd.get("name").trim(), p_phone: tel, p_note: fd.get("note").trim() || null });
+        if (r.error) { err.textContent = NH.errText(r.error); load(); return; }
+        p.hidden = true; sel = null; load();
+      };
+      p.appendChild(f);
+    }
+  }
+
+  function subscribe() {
+    if (chan) sb.removeChannel(chan);
+    chan = sb.channel("bookings-live").on("postgres_changes", { event: "*", schema: "public", table: "bookings" }, function () { load(); }).subscribe();
+  }
+  async function enter() {
+    var s = await sb.auth.getSession();
+    if (!s.data.session) { $("login").hidden = false; $("app").hidden = true; return; }
+    var r = await sb.rpc("is_staff");
+    if (r.error || r.data !== true) {
+      await sb.auth.signOut(); $("login").hidden = false; $("app").hidden = true;
+      $("lerr").textContent = "บัญชีนี้ไม่มีสิทธิ์พนักงาน"; return;
+    }
+    $("login").hidden = true; $("app").hidden = false; load(); subscribe();
+  }
+  $("signin").onclick = async function () {
+    $("lerr").textContent = "";
+    var r = await sb.auth.signInWithPassword({ email: $("em").value.trim(), password: $("pw").value });
+    if (r.error) { $("lerr").textContent = "อีเมลหรือรหัสผ่านไม่ถูกต้อง"; return; }
+    $("pw").value = ""; enter();
+  };
+  $("out").onclick = async function () { await sb.auth.signOut(); if (chan) sb.removeChannel(chan); enter(); };
+  $("dt").onchange = function () { if (this.value) { day = this.value; sel = null; $("panel").hidden = true; load(); } };
+  setInterval(function () { if (!$("app").hidden) load(); }, 30000);
+  enter();
+})();
+</script>
+</body>
+</html>
